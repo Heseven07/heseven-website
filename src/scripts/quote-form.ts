@@ -1,7 +1,7 @@
 /**
- * Staged quote form. Progressive enhancement over a normal POST form:
- * hides all but the current step, validates per step, lazy-loads Turnstile on the last step,
- * submits JSON to /api/contact and falls back to a pre-filled email if the API is unavailable.
+ * Quote form (all sections on one page). Progressive enhancement over a normal POST form:
+ * validates on submit, lazy-loads Turnstile on the first interaction, submits JSON to /api/contact
+ * and falls back to a pre-filled email if the API is unavailable.
  */
 const CONTACT_EMAIL = 'info@heseven.com';
 const loadedAt = performance.now();
@@ -24,17 +24,10 @@ export function initQuoteForm() {
   form.dataset.ready = 'true';
 
   const card = form.closest<HTMLElement>('.qf-card')!;
-  const steps = [...form.querySelectorAll<HTMLFieldSetElement>('.qf-step')];
-  const total = steps.length;
-  const backBtn = form.querySelector<HTMLButtonElement>('[data-qf-back]')!;
-  const nextBtn = form.querySelector<HTMLButtonElement>('[data-qf-next]')!;
   const submitBtn = form.querySelector<HTMLButtonElement>('[data-qf-submit]')!;
   const submitLabel = form.querySelector<HTMLElement>('[data-qf-submit-label]')!;
   const errorEl = form.querySelector<HTMLElement>('[data-qf-error]')!;
-  const bar = card.querySelector<HTMLElement>('[data-qf-bar]')!;
-  const counter = card.querySelector<HTMLElement>('[data-qf-current]')!;
   const success = card.querySelector<HTMLElement>('[data-qf-success]')!;
-  let current = 0;
 
   // Tracklution events, each once per form (no-op unless analytics were consented and loaded).
   // /pages/contact-in only tracks its final "Lead From India"; the other forms track the whole funnel.
@@ -48,40 +41,30 @@ export function initQuoteForm() {
   const optionEvents: Record<string, string> = { need: 'Need', budget: 'Budget', timeline: 'Timeline' };
 
   form.noValidate = true;
-  card.classList.add('is-staged');
-
-  const show = (index: number, focus = true) => {
-    current = Math.max(0, Math.min(index, total - 1));
-    steps.forEach((s, i) => {
-      s.hidden = i !== current;
-    });
-    backBtn.hidden = current === 0;
-    nextBtn.hidden = current === total - 1;
-    submitBtn.hidden = current !== total - 1;
-    counter.textContent = String(current + 1);
-    bar.style.transform = `scaleX(${(current + 1) / total})`;
-    setError('');
-    if (current === total - 1) loadTurnstile();
-    if (focus) steps[current]!.querySelector<HTMLElement>('.qf-legend')?.focus({ preventScroll: true });
-  };
+  // Turnstile's script loads once the visitor starts filling in the form, never during page load.
+  form.addEventListener('focusin', () => loadTurnstile(), { once: true });
+  form.addEventListener('change', () => loadTurnstile(), { once: true });
 
   const setError = (msg: string) => {
     errorEl.textContent = msg;
     errorEl.hidden = !msg;
   };
 
-  const validateStep = (step: HTMLFieldSetElement) => {
-    const fields = [...step.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')];
+  const validate = () => {
+    const fields = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')];
     const invalid = fields.find((f) => !f.checkValidity());
     if (!invalid) return true;
-    let msg = 'Please complete this step.';
-    if (invalid.type === 'radio') msg = 'Please pick one option to continue.';
-    else if (invalid.validity.valueMissing) msg = `Please fill in “${labelFor(invalid)}”.`;
+    let msg = 'Please complete the form.';
+    if (invalid.type === 'radio') {
+      const legend = invalid.closest('fieldset')?.querySelector('.qf-legend')?.textContent?.trim();
+      msg = legend ? `Please answer “${legend}”` : 'Please pick one option.';
+    } else if (invalid.validity.valueMissing) msg = `Please fill in “${labelFor(invalid)}”.`;
     else if (invalid.validity.typeMismatch) msg = 'Please enter a valid email address.';
     else if (invalid.validity.patternMismatch) msg = 'Please enter a valid phone number.';
     else if (invalid.validity.tooShort) msg = 'Could you add a little more detail (10+ characters)?';
     setError(msg);
-    invalid.focus();
+    invalid.focus({ preventScroll: true });
+    invalid.closest('.qf-step, .qf-field')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return false;
   };
 
@@ -89,12 +72,7 @@ export function initQuoteForm() {
     (el.id && form.querySelector(`label[for="${el.id}"]`)?.childNodes[0]?.textContent?.trim()) ||
     'this field';
 
-  nextBtn.addEventListener('click', () => {
-    if (validateStep(steps[current]!)) show(current + 1);
-  });
-  backBtn.addEventListener('click', () => show(current - 1));
-
-  // Single-choice steps advance automatically once an option is picked.
+  // Option picks: currency switch and the funnel events.
   form.addEventListener('change', (e) => {
     const input = e.target as HTMLInputElement;
     if (input.name === 'currency') {
@@ -104,28 +82,11 @@ export function initQuoteForm() {
     }
     const optionEvent = optionEvents[input.name];
     if (optionEvent && !india) track(optionEvent);
-    if (input.type === 'radio' && input.closest('[data-autoadvance]') && current < total - 1) {
-      setTimeout(() => show(current + 1), 280);
-    }
-  });
-
-  // Enter in a text input moves forward instead of submitting early.
-  form.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || current === total - 1) return;
-    if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
-    e.preventDefault();
-    nextBtn.click();
   });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    for (let i = 0; i < total; i++) {
-      if (!validateStep(steps[i]!)) {
-        show(i, false);
-        validateStep(steps[i]!);
-        return;
-      }
-    }
+    if (!validate()) return;
     (form.elements.namedItem('formMs') as HTMLInputElement).value = String(
       Math.round(performance.now() - loadedAt),
     );
@@ -163,7 +124,6 @@ export function initQuoteForm() {
   const onSuccess = (data: Record<string, string>) => {
     form.hidden = true;
     card.querySelector('.qf-head')?.setAttribute('hidden', '');
-    card.querySelector('.qf-progress')?.setAttribute('hidden', '');
     success.hidden = false;
     success.focus();
     // Conversion events (no-ops unless analytics were consented and loaded).
@@ -214,7 +174,4 @@ export function initQuoteForm() {
     s.async = true;
     document.head.append(s);
   };
-
-  show(0, false);
-  form.classList.add('is-ready');
 }
