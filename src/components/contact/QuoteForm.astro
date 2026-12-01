@@ -1,9 +1,9 @@
 ---
 /**
- * Staged quote form (Elms-style, heseven fields).
- * - With JS: one question per step, progress bar, auto-advance on single-choice steps,
- *   async submit to /api/contact, inline success. Logic: src/scripts/quote-form.ts
- * - Without JS: every step is visible and the form posts normally (worker redirects to /thanks/).
+ * Quote form: every section on one page (what you need, budget, project, contact details).
+ * - With JS: validates on submit, async submit to /api/contact, inline success.
+ *   Logic: src/scripts/quote-form.ts
+ * - Without JS: the form posts normally (worker redirects to /pages/thank-you).
  * - india (/pages/contact-in): INR budgets, mobile number instead of country, emails marked "Lead from India".
  */
 import Arrow from '../ui/Arrow.astro';
@@ -16,7 +16,6 @@ interface Props {
 const { india = false } = Astro.props;
 
 const turnstileSiteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
-const steps = 4;
 // "1k – 5k" → ["", "1k", " – ", "5k", ""] so a currency symbol can precede each amount.
 const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
 ---
@@ -24,12 +23,7 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
 <div class="qf-card scroll-mt-28" id="quote">
   <div class="qf-head">
     <p class="eyebrow">Start a project</p>
-    <p class="qf-count text-sm text-muted" aria-hidden="true">
-      Step <span data-qf-current>1</span> of {steps}
-    </p>
-  </div>
-  <div class="qf-progress" aria-hidden="true">
-    <span data-qf-bar></span>
+    <p class="hidden text-xs text-muted sm:block">Takes about 2 minutes</p>
   </div>
 
   <form
@@ -37,17 +31,20 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
     action="/api/contact"
     method="post"
     data-quote-form
-    data-steps={steps}
+
     data-region={india ? 'india' : undefined}
   >
     {india && <input type="hidden" name="source" value="india" />}
     <!-- 1 · Need -->
     <fieldset class="qf-step" data-step="1">
-      <legend class="qf-legend" tabindex="-1">
+      <legend class="qf-legend">
+        <span class="qf-num" aria-hidden="true">
+          01
+        </span>
         What do you need?
       </legend>
       <p class="qf-hint">Pick the closest — we'll refine it together.</p>
-      <div class="qf-chips" data-autoadvance>
+      <div class="qf-chips">
         {quoteForm.needs.map((n) => (
           <label class="chip">
             <input type="radio" name="need" value={n} required />
@@ -59,13 +56,16 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
 
     <!-- 2 · Budget -->
     <fieldset class="qf-step" data-step="2">
-      <legend class="qf-legend" tabindex="-1">
+      <legend class="qf-legend">
+        <span class="qf-num" aria-hidden="true">
+          02
+        </span>
         What's your budget?
       </legend>
       {india ? (
         <>
           <input type="hidden" name="currency" value="INR" />
-          <div class="qf-chips" data-autoadvance>
+          <div class="qf-chips">
             {indiaBudgets.map((b) => (
               <label class="chip">
                 <input type="radio" name="budget" value={b} required />
@@ -86,7 +86,7 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
               <span>GBP £</span>
             </label>
           </div>
-          <div class="qf-chips" data-autoadvance>
+          <div class="qf-chips">
             {quoteForm.budgets.map((b) => (
               <label class="chip">
                 <input type="radio" name="budget" value={b} required />
@@ -98,7 +98,8 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
                         {part}
                       </>
                     ) : (
-                      part
+                      // Astro drops the spaces at the edges of text parts, so keep them as no-break spaces.
+                      part.replace(/^ | $/g, '\u00a0')
                     ),
                   )}
                 </span>
@@ -111,7 +112,10 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
 
     <!-- 3 · Project -->
     <fieldset class="qf-step" data-step="3">
-      <legend class="qf-legend" tabindex="-1">
+      <legend class="qf-legend">
+        <span class="qf-num" aria-hidden="true">
+          03
+        </span>
         Tell us about the project
       </legend>
       <div class="qf-field">
@@ -146,7 +150,7 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
         </span>
         <div class="qf-chips" role="radiogroup" aria-labelledby="qf-timeline-label">
           {quoteForm.timelines.map((t) => (
-            <label class="chip chip-sm">
+            <label class="chip">
               <input type="radio" name="timeline" value={t} />
               <span>{t}</span>
             </label>
@@ -157,7 +161,10 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
 
     <!-- 4 · Contact -->
     <fieldset class="qf-step" data-step="4">
-      <legend class="qf-legend" tabindex="-1">
+      <legend class="qf-legend">
+        <span class="qf-num" aria-hidden="true">
+          04
+        </span>
         Where should we reply?
       </legend>
       <div class="grid gap-4 sm:grid-cols-2">
@@ -229,13 +236,7 @@ const splitAmounts = (label: string) => label.split(/(\d+k\+?)/);
     <p class="qf-error" role="alert" data-qf-error></p>
 
     <div class="qf-nav">
-      <button type="button" class="btn btn-ghost" data-qf-back hidden>
-        Back
-      </button>
-      <button type="button" class="btn btn-primary ml-auto" data-qf-next hidden>
-        Next <Arrow />
-      </button>
-      <button type="submit" class="btn btn-primary ml-auto" data-qf-submit>
+      <button type="submit" class="btn btn-primary btn-lg w-full" data-qf-submit>
         <span data-qf-submit-label>Get my quote</span>
         <Arrow />
       </button>
